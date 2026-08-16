@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ボード文字解析ツール（高精度爆速版）</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 15px; background: #f0f2f5; color: #333; }
+    .container { max-width: 650px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+    .section { margin-bottom: 15px; padding: 12px; background: #f8f9fa; border: 1px solid #e9ecef; border-radius: 8px; }
+    label { font-weight: bold; display: block; margin-bottom: 6px; font-size: 14px; }
+    .inputs-grid { display: flex; gap: 6px; flex-wrap: wrap; }
+    input[type="number"] { width: 60px; padding: 8px 4px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; text-align: center; font-weight: bold; }
+    input[type="file"] { width: 100%; font-size: 14px; }
+    button { width: 100%; padding: 14px; font-size: 16px; font-weight: bold; background-color: #007aff; color: white; border: none; border-radius: 8px; cursor: pointer; }
+    button:disabled { background-color: #a0c7ff; }
+    .status { margin-top: 10px; font-size: 14px; font-weight: bold; color: #007aff; text-align: center; }
+    #results { margin-top: 15px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 15px; }
+    th, td { border: 1px solid #dee2e6; padding: 8px; text-align: center; }
+    th { background: #e9ecef; font-weight: 600; }
+    .found { color: #28a745; font-weight: bold; font-size: 20px; }
+    .not-found { color: #dc3545; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h2 style="margin-top:0; font-size: 18px; text-align: center;">⚡ ボード文字解析</h2>
+
+  <!-- 1. 検索数字入力欄（初期状態は完全空白） -->
+  <div class="section">
+    <label>探す3桁の数字（最大5つ）:</label>
+    <div class="inputs-grid">
+      <input type="number" id="num1" placeholder="360" min="0" max="999">
+      <input type="number" id="num2" placeholder="194" min="0" max="999">
+      <input type="number" id="num3" placeholder="081" min="0" max="999">
+      <input type="number" id="num4" placeholder="392" min="0" max="999">
+      <input type="number" id="num5" placeholder="数値" min="0" max="999">
+    </div>
+  </div>
+
+  <!-- 2. 画像添付欄 -->
+  <div class="section">
+    <label>画像を添付（最大10枚）:</label>
+    <input type="file" id="imageInput" accept="image/*" multiple>
+  </div>
+
+  <button id="processBtn" onclick="processImages()">解析開始</button>
+  <div class="status" id="statusText"></div>
+
+  <!-- 3. 結果表示（1枚ごとに即時表示） -->
+  <div id="results"></div>
+</div>
+
+<script>
+  let worker = null;
+
+  async function initWorker() {
+    if (!worker) {
+      worker = await Tesseract.createWorker('eng');
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+        tessedit_pageseg_mode: '11', // SPARSE_TEXT
+      });
+    }
+  }
+
+  async function processImages() {
+    const btn = document.getElementById('processBtn');
+    const statusText = document.getElementById('statusText');
+    const resultsDiv = document.getElementById('results');
+
+    // ユーザーが入力した3桁数字の取得
+    const targetNumbers = [
+      document.getElementById('num1').value,
+      document.getElementById('num2').value,
+      document.getElementById('num3').value,
+      document.getElementById('num4').value,
+      document.getElementById('num5').value
+    ].filter(v => v !== '')
+     .map(n => n.toString().padStart(3, '0'));
+
+    if (targetNumbers.length === 0) {
+      alert('探す3桁の数字を入力してください。');
+      return;
+    }
+
+    const fileInput = document.getElementById('imageInput');
+    const files = Array.from(fileInput.files).slice(0, 10);
+
+    if (files.length === 0) {
+      alert('写真を添付してください。');
+      return;
+    }
+
+    btn.disabled = true;
+    resultsDiv.innerHTML = '';
+    statusText.innerText = '⚡ 高速エンジン起動中...';
+
+    await initWorker();
+
+    // 1枚完了ごとに即時表示
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      statusText.innerText = `⏳ 画像 ${i + 1}/${files.length} (${file.name}) 解析中...`;
+
+      const img = await loadImage(file);
+      const recognizedItems = await analyzeHighPrecision(img);
+
+      const matchedResults = targetNumbers.map(target => {
+        const match = recognizedItems.find(item => item.number === target);
+        return {
+          target,
+          letter: match ? match.letter : '未検出'
+        };
+      });
+
+      appendResultTable(file.name, matchedResults);
+    }
+
+    statusText.innerText = '✅ 全ての解析が完了しました！';
+    btn.disabled = false;
+  }
+
+  function loadImage(file) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  // 高速性を保ちつつ認識精度を高めた解析処理
+  async function analyzeHighPrecision(img) {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+
+    // 速度と鮮明さを両立する解像度設定（幅1800px）
+    const targetWidth = 1800;
+    const scale = targetWidth / img.width;
+    canvas.width = targetWidth;
+    canvas.height = Math.round(img.height * scale);
+
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    // 二値化処理（背景黒・文字白の境界を強調して数字の誤読を防止）
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const v = (data[i] + data[i + 1] + data[i + 2]) / 3;
+      const bw = v > 120 ? 255 : 0;
+      data[i] = bw;
+      data[i + 1] = bw;
+      data[i + 2] = bw;
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const { data: { words } } = await worker.recognize(canvas);
+
+    // 数字（3桁）とアルファベット（1文字）を抽出
+    const numbers = [];
+    const letters = [];
+
+    words.forEach(w => {
+      const text = w.text.trim().toUpperCase();
+      if (/^\d{3}$/.test(text)) {
+        numbers.push({ text, bbox: w.bbox });
+      } else if (/^[A-Z]$/.test(text)) {
+        letters.push({ text, bbox: w.bbox });
+      }
+    });
+
+    const detectedData = [];
+
+    // ひし形枠上の3桁数字と、枠中央のアルファベットの位置関係を照合
+    numbers.forEach(numObj => {
+      const numText = numObj.text;
+      const numBox = numObj.bbox;
+      const numCenterX = (numBox.x0 + numBox.x1) / 2;
+
+      let bestLetter = '?';
+      let minDistance = Infinity;
+
+      letters.forEach(letObj => {
+        const letBox = letObj.bbox;
+        const letCenterX = (letBox.x0 + letBox.x1) / 2;
+        
+        // 横方向のズレ
+        const xDiff = Math.abs(numCenterX - letCenterX);
+        // 縦方向のズレ（アルファベットが数字より下にあるか）
+        const yDiff = letBox.y0 - numBox.y1;
+
+        // 判定許容範囲（ひし形枠のサイズ感に合わせた距離条件）
+        const widthRef = numBox.x1 - numBox.x0;
+        if (xDiff < widthRef * 2.5 && yDiff > -10 && yDiff < widthRef * 6) {
+          const dist = Math.sqrt(xDiff * xDiff + yDiff * yDiff);
+          if (dist < minDistance) {
+            minDistance = dist;
+            bestLetter = letObj.text;
+          }
+        }
+      });
+
+      detectedData.push({ number: numText, letter: bestLetter });
+    });
+
+    return detectedData;
+  }
+
+  function appendResultTable(fileName, results) {
+    const resultsDiv = document.getElementById('results');
+    let html = `<div class="section"><h4 style="margin:0 0 8px 0; font-size:15px;">📷 ${fileName}</h4><table><tr><th>3桁数字</th><th>真下の文字</th></tr>`;
+    
+    results.forEach(res => {
+      const isFound = res.letter !== '未検出' && res.letter !== '?';
+      html += `<tr>
+        <td><strong>${res.target}</strong></td>
+        <td class="${isFound ? 'found' : 'not-found'}">${res.letter}</td>
+      </tr>`;
+    });
+    
+    html += '</table></div>';
+    resultsDiv.insertAdjacentHTML('beforeend', html);
+  }
+</script>
+
+</body>
+</html>
